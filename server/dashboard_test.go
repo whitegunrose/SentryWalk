@@ -262,3 +262,56 @@ func TestWalksGroupedByHourThenGuard(t *testing.T) {
 		t.Errorf("1 PM hour should have guards 1111 then 6767: %+v", second)
 	}
 }
+
+// The page loads its styles and script from the server too.
+func TestDashboardAssetsServed(t *testing.T) {
+	_, h := newTestServer(t)
+	for path, want := range map[string]string{
+		"/dashboard/app.css": "text/css",
+		"/dashboard/app.js":  "text/javascript",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), want) || rec.Body.Len() == 0 {
+			t.Errorf("GET %s: %d %q, %d bytes", path, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+		}
+	}
+}
+
+// Every tag in T is listed with when it was last scanned and by whom.
+func TestTagsListLastScan(t *testing.T) {
+	_, h := newTestServer(t)
+	scanAt(t, h, "1", "G1", "04A19F22", "12:00:00")
+	scanAt(t, h, "2", "G2", "04A19F22", "12:30:00")
+
+	d := dashboardData(t, h)
+	if len(d.Tags) != 2 {
+		t.Fatalf("tags = %+v", d.Tags)
+	}
+	a, b := d.Tags[0], d.Tags[1]
+	if a.TagID != "04A19F22" || a.Checkpoint != "A" || a.LastScan == nil || *a.LastScan != "2026-10-20T12:30:00" || *a.LastGuard != "G2" {
+		t.Errorf("tag A = %+v", a)
+	}
+	if b.Checkpoint != "B" || b.LastScan != nil || b.LastGuard != nil {
+		t.Errorf("tag B was never scanned: %+v", b)
+	}
+	if d.ScanTotal != 2 || d.Now != "2026-10-20T01:02:01" {
+		t.Errorf("scan_total = %d, now = %q", d.ScanTotal, d.Now)
+	}
+}
+
+// A scan that reaches the server more than 5 minutes after it happened is
+// SYNCED LATE; exactly 5 minutes is not (the same rule as the Java checker).
+func TestSyncedLate(t *testing.T) {
+	_, h := newTestServer(t)                           // the server's clock reads 01:02:01
+	scanAt(t, h, "late", "G1", "04A19F22", "00:57:00") // 5m01s
+	scanAt(t, h, "edge", "G1", "04B27C10", "00:57:01") // exactly 5m00s
+
+	late := map[string]bool{}
+	for _, sc := range dashboardData(t, h).Scans {
+		late[sc.ScanID] = sc.SyncedLate
+	}
+	if !late["late"] || late["edge"] {
+		t.Errorf("synced late = %v", late)
+	}
+}

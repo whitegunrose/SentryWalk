@@ -62,7 +62,7 @@ Phones and teammates reach the server at `http://<server computer's IP>:8000`. S
 ## Test (all must pass before every commit)
 
 ```bash
-cd server && gofmt -l . && go vet ./... && go test ./...   # gofmt must print nothing; 35 tests
+cd server && gofmt -l . && go vet ./... && go test ./...   # gofmt must print nothing; 38 tests
 javac -d out src/*.java && java -cp out TestRunner         # must print "10 of 10 tests passed"
 cd mobile && flutter analyze && flutter test
 ```
@@ -75,7 +75,7 @@ cd mobile && flutter analyze && flutter test
 
 - Walk window: walk start ≤ scan < next walk start. Start deadline +5 min (exactly +5 is missed). Walk deadline +50 min (exactly +50 is late). SYNCED LATE when arrived − happened > 5 min. LONG GAP when a gap ≥ 15 min. Full table in `README.md`.
 - Server: phone times arrive in UTC and are stored as local time without zone or fractions. A repeated `scan_id` is accepted but written once. Unknown tags are still written to E.
-- Dashboard: until shifts exist, a walk is one guard's scans in one clock hour (`walkStart` in `server/dashboard.go`), in any checkpoint order. Minimum walk times work both ways (A↔B); faster than the minimum is TOO FAST, exactly the minimum is fine.
+- Dashboard: eight pages in `dashboard.html` + `dashboard.css` + `dashboard.js` (hash routes like `#/live`). Schedule, Guards and Reports are "Coming soon" pages until their stories ship; never put made-up data on the dashboard. Until shifts exist, a walk is one guard's scans in one clock hour (`walkStart` in `server/dashboard.go`), in any checkpoint order. Minimum walk times work both ways (A↔B); faster than the minimum is TOO FAST, exactly the minimum is fine.
 - No login exists yet: anyone who can reach the server can read scans and change minimum times. Don't expose it to the public internet.
 
 ## Branches and pull requests

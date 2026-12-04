@@ -127,6 +127,8 @@ func (s *Server) Routes() http.Handler {
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 	})
 	mux.HandleFunc("GET /dashboard", s.handleDashboard)
+	mux.HandleFunc("GET /dashboard/app.css", s.handleDashboardCSS)
+	mux.HandleFunc("GET /dashboard/app.js", s.handleDashboardJS)
 	mux.HandleFunc("GET /dashboard/data", s.handleDashboardData)
 	mux.HandleFunc("POST /dashboard/min-times", s.handleMinTime)
 	return mux

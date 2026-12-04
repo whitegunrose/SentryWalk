@@ -3,6 +3,8 @@ package main
 // Admin dashboard for managers and supervisors.
 //
 //	GET  /dashboard             the page (dashboard.html)
+//	GET  /dashboard/app.css     its styles (dashboard.css)
+//	GET  /dashboard/app.js      its script (dashboard.js)
 //	GET  /dashboard/data        everything the page shows, as JSON
 //	POST /dashboard/min-times   set or remove a minimum walk time
 //
@@ -38,8 +40,20 @@ import (
 	"time"
 )
 
-//go:embed dashboard.html
-var dashboardHTML []byte
+// The page is three files built into the program with go:embed, so the
+// server is still one file to copy and run.
+var (
+	//go:embed dashboard.html
+	dashboardHTML []byte
+	//go:embed dashboard.css
+	dashboardCSS []byte
+	//go:embed dashboard.js
+	dashboardJS []byte
+)
+
+// syncedLateAfter is how long a scan can take to reach the server before it
+// counts as SYNCED LATE, the same rule as the Java checker.
+const syncedLateAfter = 5 * time.Minute
 
 // maxRecentScans is how many scans the page lists.
 const maxRecentScans = 200
@@ -58,6 +72,10 @@ type DashScan struct {
 	ScanRecord
 	WalkStart string `json:"walk_start"` // start of the hour this scan's walk belongs to
 	TooFast   bool   `json:"too_fast"`   // reached this checkpoint too soon after the previous one
+
+	// SyncedLate: the scan reached the server more than 5 minutes after it
+	// happened (the phone was offline and sent it later).
+	SyncedLate bool `json:"synced_late"`
 
 	// Progress is the walk right after this scan. nil when there is no
 	// route file or the tag is unknown.
@@ -100,13 +118,38 @@ type DashboardData struct {
 	WalkHours   []WalkHour `json:"walk_hours"` // newest hour first
 	MinTimes    []MinTime  `json:"min_times"`
 	Checkpoints []string   `json:"checkpoints"`
-	Route       []string   `json:"route"` // checkpoints a walk must cover; empty with no route file
+	Route       []string   `json:"route"`      // checkpoints a walk must cover; empty with no route file
+	Tags        []TagInfo  `json:"tags"`       // every tag in T, by checkpoint then tag ID
+	ScanTotal   int        `json:"scan_total"` // all scans in the log; Scans holds at most maxRecentScans
+	Now         string     `json:"now"`        // the server's local time, so the page agrees on "this hour"
+}
+
+// TagInfo is one line of the tag list T, with the last time it was scanned.
+type TagInfo struct {
+	TagID      string  `json:"tag_id"`
+	Checkpoint string  `json:"checkpoint"`
+	LastScan   *string `json:"last_scan"`  // happened time; null if never scanned
+	LastGuard  *string `json:"last_guard"` // who scanned it then
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	serveFile(w, "text/html; charset=utf-8", dashboardHTML)
+}
+
+func (s *Server) handleDashboardCSS(w http.ResponseWriter, r *http.Request) {
+	serveFile(w, "text/css; charset=utf-8", dashboardCSS)
+}
+
+func (s *Server) handleDashboardJS(w http.ResponseWriter, r *http.Request) {
+	serveFile(w, "text/javascript; charset=utf-8", dashboardJS)
+}
+
+// serveFile sends one of the embedded page files. no-store makes the browser
+// fetch it again each time, so a new build shows up on a plain reload.
+func serveFile(w http.ResponseWriter, contentType string, body []byte) {
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write(dashboardHTML)
+	w.Write(body)
 }
 
 func (s *Server) handleDashboardData(w http.ResponseWriter, r *http.Request) {
@@ -127,21 +170,33 @@ func (s *Server) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	checkpoints := []string{}
+	tagList := []TagInfo{}
 	if tags, err := loadTags(s.TagsFile); err == nil {
 		set := map[string]bool{}
-		for _, cp := range tags {
+		for id, cp := range tags {
 			if cp != "" && !set[cp] {
 				set[cp] = true
 				checkpoints = append(checkpoints, cp)
 			}
+			if id != "" {
+				tagList = append(tagList, TagInfo{TagID: id, Checkpoint: cp})
+			}
 		}
 		sort.Strings(checkpoints)
+		sort.Slice(tagList, func(i, j int) bool {
+			if tagList[i].Checkpoint != tagList[j].Checkpoint {
+				return tagList[i].Checkpoint < tagList[j].Checkpoint
+			}
+			return tagList[i].TagID < tagList[j].TagID
+		})
 	}
 
 	if route == nil {
 		route = []string{}
 	}
 	scans, walks := buildWalks(records, rules, route)
+	lastScans(tagList, scans)
+	total := len(scans)
 
 	// Newest first, and only the most recent scans.
 	for i, j := 0, len(scans)-1; i < j; i, j = i+1, j-1 {
@@ -157,7 +212,25 @@ func (s *Server) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		MinTimes:    rules,
 		Checkpoints: checkpoints,
 		Route:       route,
+		Tags:        tagList,
+		ScanTotal:   total,
+		Now:         s.Now().In(time.Local).Format(javaTime),
 	})
+}
+
+// lastScans fills in when each tag was last scanned, and by whom. scans is
+// oldest first, so the last match wins.
+func lastScans(tags []TagInfo, scans []DashScan) {
+	index := map[string]int{}
+	for i, t := range tags {
+		index[t.TagID] = i
+	}
+	for _, sc := range scans {
+		if i, ok := index[sc.TagID]; ok {
+			happened, guard := sc.Happened, sc.Guard
+			tags[i].LastScan, tags[i].LastGuard = &happened, &guard
+		}
+	}
 }
 
 // handleMinTime sets one rule. Body: {"from":"A","to":"B","minutes":5}.
@@ -235,7 +308,11 @@ func buildWalks(records []ScanRecord, rules []MinTime, route []string) ([]DashSc
 		if err != nil {
 			continue
 		}
-		all = append(all, parsed{DashScan: DashScan{ScanRecord: rec, WalkStart: walkStart(at).Format(javaTime)}, at: at})
+		ds := DashScan{ScanRecord: rec, WalkStart: walkStart(at).Format(javaTime)}
+		if arrived, err := time.ParseInLocation(javaTime, rec.Arrived, time.Local); err == nil {
+			ds.SyncedLate = arrived.Sub(at) > syncedLateAfter
+		}
+		all = append(all, parsed{DashScan: ds, at: at})
 	}
 	// Oldest first. Stable, so scans at the same second keep log order.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
