@@ -48,7 +48,8 @@ curl -X POST localhost:8000/scans \
 | `GET /guard`, `POST /guard` | Page where a guard sets their ID once per phone (kept in a cookie for a year) |
 | `GET /scan/ok` | Result page after a tap. Shows the scan, saves nothing. |
 | `GET /dashboard` | Admin dashboard for supervisors (`/` redirects here) |
-| `GET /dashboard/data` | Everything the dashboard shows: recent scans, walks, minimum times, checkpoints |
+| `GET /dashboard/app.css`, `GET /dashboard/app.js` | The dashboard's styles and script |
+| `GET /dashboard/data` | Everything the dashboard shows: recent scans (latest 200), walks by hour, minimum times, checkpoints, the route, every tag with its last scan, the total scan count and the server's time |
 | `POST /dashboard/min-times` | Sets a minimum walk time. Body: `{"from":"A","to":"B","minutes":5}`. `minutes: 0` removes it. |
 
 ## Tag links (test without the app)
@@ -69,12 +70,21 @@ Bad input gets a 400 (not JSON) or 422 (missing or invalid field) with `{"error"
 
 ## Dashboard
 
-Open `http://localhost:8000/dashboard` on the server computer (or the Tailscale address from another device). It refreshes every 5 seconds and shows:
+Open `http://localhost:8000/dashboard` on the server computer (or the Tailscale address from another device). It follows the "SentryWalk UI Direction" design: a dark sidebar with eight pages, picked by the part of the address after `#` (`/dashboard#/live`). It refreshes every 5 seconds and only ever shows real data from the server.
 
-- **Recent scans:** the same scans the terminal prints, newest first.
-- **Walks:** grouped by hour (the 1:00 PM walk, the 2:00 PM walk, ...), newest first, then one card per guard. Each card shows a progress bar ("3 of 5 checkpoints"), a chip for every route checkpoint (green = scanned, dashed = still to scan, red dashed = missed once the hour is over), a COMPLETE / IN PROGRESS / INCOMPLETE badge, and the guard's scans in order. Until guards have scheduled shifts, a walk is simply one guard's scans inside one clock hour; `walkStart` in `dashboard.go` is the one place to change when schedules arrive.
-- **Walk progress on each scan:** the Recent scans list shows where the guard's walk stood right after that scan, e.g. "Checkpoint 3 of 5", with the just-scanned checkpoint highlighted in blue. A repeat scan shows "Already scanned" and does not count. Checkpoints can be scanned in any order for now; the route comes from the `checkpoints=` line of `inputs/R_route.txt`, and with no route file no progress is shown.
-- **Minimum walk times:** a supervisor sets the fewest minutes it should take to walk between two checkpoints. The rule works in both directions (A↔B). Inside one walk, if a guard scans one checkpoint and then the other sooner than that, the scan and the walk are flagged **TOO FAST**. Exactly the minimum is fine. Rules are saved in `data/min_times.csv` (`-mintimes` to change).
+**Pages with real data**
+
+- **Home** (`#/home`): the walk happening now (this clock hour) with a ring of checkpoints scanned out of all the guards' route checkpoints, one chip per guard, the three newest flags, the latest scans, and when the next walk starts.
+- **Live walks** (`#/live`): tabs for the hours with walks in the last 12 hours. One row per guard with a node for every route checkpoint: blue = scanned (with the time), amber ring = next in route order, dashed = still to scan, red dashed = missed once the hour is over, orange square = flagged. The status says Complete, On route, Too fast or Incomplete. "Earlier walks" sums up the other hours; click one to open it.
+- **Scans** (`#/scans`): a scans-per-hour chart for the last 12 hours (flagged scans in orange), and a table with search, guard / checkpoint / result / date filters, Load more and Export CSV (made in the browser from the filtered rows). Results: ON ROUTE, WALK COMPLETE, ALREADY SCANNED, TOO FAST, SYNCED LATE, OFF ROUTE, UNKNOWN TAG.
+- **Review** (`#/review`): every flag, newest first, with the walk it belongs to: **TOO FAST**, **SYNCED LATE** (one flag per walk when scans reached the server more than 5 minutes late), **UNKNOWN TAG**, **OFF ROUTE** (a tag whose checkpoint is not on the route) and **INCOMPLETE** (the hour ended with route checkpoints not scanned). The sidebar badge counts the last 24 hours.
+- **Routes + checkpoints** (`#/routes`): the route from `inputs/R_route.txt` with the minimum time between each pair of stops (click one to change it), the minimum walk times form and table, and every tag from `inputs/T_tags.csv` with its tag link (Copy button) and last scan.
+
+**Coming soon pages.** Schedule (US-23/24/27), Guards (US-33/34/35) and Reports (US-39) keep their place in the sidebar and show a card saying what the page will do and which stories bring it, over a grey outline of the design. Smaller "Coming soon" parts: the location switcher (US-29), Tonight's shifts on Home, and incident reports on Review. No page shows made-up data.
+
+**Walks and rules.** Until guards have scheduled shifts, a walk is one guard's scans inside one clock hour; `walkStart` in `dashboard.go` is the one place to change when schedules arrive. Checkpoints can be scanned in any order. A supervisor sets the fewest minutes it should take to walk between two checkpoints, in both directions (A↔B); inside one walk, scanning one and then the other sooner than that flags the scan and the walk **TOO FAST**. Exactly the minimum is fine. Rules are saved in `data/min_times.csv` (`-mintimes` to change).
+
+**Files.** The page is `dashboard.html`, `dashboard.css` and `dashboard.js`, all built into the program with `go:embed`, so the server is still one program to copy. Fonts (Inter, Space Grotesk, JetBrains Mono) load from Google Fonts; without internet the page uses system fonts.
 
 The dashboard has no login yet, so anyone who can reach the server can open it and change minimum times.
 
@@ -87,8 +97,8 @@ The dashboard has no login yet, so anyone who can reach the server can open it a
 | `server_test.go` | Tests (each test runs a server on files in a temp folder) |
 | `tap.go` | Tag links: `/scan`, `/guard`, and the result page |
 | `tap_test.go` | Tests for the tag links |
-| `dashboard.go` | Dashboard endpoints, walks, TOO FAST check, minimum times file |
-| `dashboard.html` | The dashboard page (built into the program with `go:embed`) |
+| `dashboard.go` | Dashboard endpoints, walks, TOO FAST and SYNCED LATE checks, tag list, minimum times file |
+| `dashboard.html`, `dashboard.css`, `dashboard.js` | The dashboard page: layout, styles, and the script that draws each page (built into the program with `go:embed`) |
 | `dashboard_test.go` | Tests for the dashboard and TOO FAST |
 | `progress.go` | Reads the route and works out a guard's remaining checkpoints for the tag-link page |
 | `progress_test.go` | Tests for remaining checkpoints and Already scanned |
